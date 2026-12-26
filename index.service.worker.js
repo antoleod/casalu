@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1798278954|10917313';
+const CACHE_VERSION = '1798283547|21410358';
 /** @type {string} */
 const CACHE_PREFIX = 'Casalu-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
