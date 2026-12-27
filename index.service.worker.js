@@ -1,166 +1,134 @@
-// This service worker is required to expose an exported Godot project as a
-// Progressive Web App. It provides an offline fallback page telling the user
-// that they need an Internet connection to run the project if desired.
-// Incrementing CACHE_VERSION will kick off the install event and force
-// previously cached resources to be updated from the network.
-/** @type {string} */
-const CACHE_VERSION = '1798370493|11369549';
-/** @type {string} */
-const CACHE_PREFIX = 'Casalu-sw-cache-';
-const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
-/** @type {string} */
-const OFFLINE_URL = 'index.offline.html';
-/** @type {boolean} */
-const ENSURE_CROSSORIGIN_ISOLATION_HEADERS = false;
-// Files that will be cached on load.
-/** @type {string[]} */
-const CACHED_FILES = ["index.html","index.js","index.offline.html","index.icon.png","index.apple-touch-icon.png","index.audio.worklet.js","index.audio.position.worklet.js"];
-// Files that we might not want the user to preload, and will only be cached on first load.
-/** @type {string[]} */
-const CACHEABLE_FILES = ["index.wasm","index.pck"];
-const FULL_CACHE = CACHED_FILES.concat(CACHEABLE_FILES);
+// Service worker de Casalu: lo pone tools/publicar.py en lugar del de Godot.
+//
+// El juego se abre siempre de la copia guardada (tambien sin internet) y, por detras, se mira si hay
+// otra version. La nueva se baja entera a un sitio aparte y se comprueba archivo a archivo; solo si
+// esta completa pasa a ser la actual. Asi nunca se mezclan dos versiones ni queda una a medias.
+// index.version.json (lo escribe publicar.py): {"version": "0.3.0", "files": {"index.pck": "<sha256>"}}
+const INFO = 'index.version.json';
+const APP = 'Casalu-app-';
+const STATE = 'Casalu-estado';
+const PAGE = 'index.html';
 
-self.addEventListener('install', (event) => {
-	event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CACHED_FILES)));
-});
+const pinned = new Map(); // pagina abierta -> su version
+let checking = null;
+
+async function current() {
+	const r = await (await caches.open(STATE)).match('actual');
+	return r ? r.text() : '';
+}
+
+async function sha(buffer) {
+	const h = await crypto.subtle.digest('SHA-256', buffer);
+	return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Baja lo que falte de la version publicada. Devuelve true si hay una nueva lista. */
+async function update() {
+	const info = await (await fetch(INFO, { cache: 'no-store' })).json();
+	const old = await current();
+	if (info.version === old) {
+		return false;
+	}
+	const next = await caches.open(APP + info.version);
+	const before = old ? await caches.open(APP + old) : null;
+	const known = before ? await before.match(INFO) : null;
+	const had = known ? (await known.json()).files : {};
+	for (const name of Object.keys(info.files)) {
+		if (await next.match(name)) {
+			continue; // de un intento anterior, ya comprobado
+		}
+		if (had[name] === info.files[name]) {
+			const same = await before.match(name);
+			if (same) {
+				await next.put(name, same); // no ha cambiado: no se vuelve a bajar
+				continue;
+			}
+		}
+		const r = await fetch(name, { cache: 'no-cache' });
+		const body = await r.arrayBuffer();
+		if (!r.ok || await sha(body) !== info.files[name]) {
+			throw new Error(name + ' aun no es el de la version ' + info.version);
+		}
+		await next.put(name, new Response(body, { headers: { 'Content-Type': r.headers.get('Content-Type') || '' } }));
+	}
+	await next.put(INFO, new Response(JSON.stringify(info)));
+	await (await caches.open(STATE)).put('actual', new Response(info.version));
+	if (old) {
+		for (const c of await self.clients.matchAll({ includeUncontrolled: true })) {
+			c.postMessage({ casalu: 'nueva', version: info.version });
+		}
+	}
+	return true;
+}
+
+function check() {
+	if (checking === null) {
+		checking = update().catch(() => false).finally(() => {
+			checking = null;
+		});
+	}
+	return checking;
+}
+
+/** Las versiones que ya no abre nadie. */
+async function tidy(keep) {
+	for (const key of await caches.keys()) {
+		if ((key.startsWith(APP) && key !== APP + keep) || key.startsWith('Casalu-sw-cache-')) {
+			await caches.delete(key);
+		}
+	}
+}
+
+async function open(event) {
+	const version = await current();
+	if (version) {
+		const page = await (await caches.open(APP + version)).match(PAGE);
+		if (page) {
+			pinned.set(event.resultingClientId, version);
+			event.waitUntil(tidy(version).then(check));
+			return page;
+		}
+	}
+	event.waitUntil(check());
+	return fetch(event.request);
+}
+
+async function file(event, name) {
+	const version = pinned.get(event.clientId) || await current();
+	if (version) {
+		const hit = await (await caches.open(APP + version)).match(name);
+		if (hit) {
+			return hit;
+		}
+	}
+	return fetch(event.request);
+}
+
+self.addEventListener('install', () => self.skipWaiting());
 
 self.addEventListener('activate', (event) => {
-	event.waitUntil(caches.keys().then(
-		function (keys) {
-			// Remove old caches.
-			return Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key)));
-		}
-	).then(function () {
-		// Enable navigation preload if available.
-		return ('navigationPreload' in self.registration) ? self.registration.navigationPreload.enable() : Promise.resolve();
-	}));
+	event.waitUntil(self.clients.claim());
+	event.waitUntil(current().then(tidy).then(check));
 });
 
-/**
- * Ensures that the response has the correct COEP/COOP headers
- * @param {Response} response
- * @returns {Response}
- */
-function ensureCrossOriginIsolationHeaders(response) {
-	if (response.headers.get('Cross-Origin-Embedder-Policy') === 'require-corp'
-		&& response.headers.get('Cross-Origin-Opener-Policy') === 'same-origin') {
-		return response;
-	}
-
-	const crossOriginIsolatedHeaders = new Headers(response.headers);
-	crossOriginIsolatedHeaders.set('Cross-Origin-Embedder-Policy', 'require-corp');
-	crossOriginIsolatedHeaders.set('Cross-Origin-Opener-Policy', 'same-origin');
-	const newResponse = new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers: crossOriginIsolatedHeaders,
-	});
-
-	return newResponse;
-}
-
-/**
- * Calls fetch and cache the result if it is cacheable
- * @param {FetchEvent} event
- * @param {Cache} cache
- * @param {boolean} isCacheable
- * @returns {Response}
- */
-async function fetchAndCache(event, cache, isCacheable) {
-	// Use the preloaded response, if it's there
-	/** @type { Response } */
-	let response = await event.preloadResponse;
-	if (response == null) {
-		// Or, go over network.
-		response = await self.fetch(event.request);
-	}
-
-	if (ENSURE_CROSSORIGIN_ISOLATION_HEADERS) {
-		response = ensureCrossOriginIsolationHeaders(response);
-	}
-
-	if (isCacheable) {
-		// And update the cache
-		cache.put(event.request, response.clone());
-	}
-
-	return response;
-}
-
-self.addEventListener(
-	'fetch',
-	/**
-	 * Triggered on fetch
-	 * @param {FetchEvent} event
-	 */
-	(event) => {
-		const isNavigate = event.request.mode === 'navigate';
-		const url = event.request.url || '';
-		const referrer = event.request.referrer || '';
-		const base = referrer.slice(0, referrer.lastIndexOf('/') + 1);
-		const local = url.startsWith(base) ? url.replace(base, '') : '';
-		const isCacheable = FULL_CACHE.some((v) => v === local) || (base === referrer && base.endsWith(CACHED_FILES[0]));
-		if (isNavigate || isCacheable) {
-			event.respondWith((async () => {
-				// Try to use cache first
-				const cache = await caches.open(CACHE_NAME);
-				if (isNavigate) {
-					// Check if we have full cache during HTML page request.
-					/** @type {Response[]} */
-					const fullCache = await Promise.all(FULL_CACHE.map((name) => cache.match(name)));
-					const missing = fullCache.some((v) => v === undefined);
-					if (missing) {
-						try {
-							// Try network if some cached file is missing (so we can display offline page in case).
-							const response = await fetchAndCache(event, cache, isCacheable);
-							return response;
-						} catch (e) {
-							// And return the hopefully always cached offline page in case of network failure.
-							console.error('Network error: ', e); // eslint-disable-line no-console
-							return caches.match(OFFLINE_URL);
-						}
-					}
-				}
-				let cached = await cache.match(event.request);
-				if (cached != null) {
-					if (ENSURE_CROSSORIGIN_ISOLATION_HEADERS) {
-						cached = ensureCrossOriginIsolationHeaders(cached);
-					}
-					return cached;
-				}
-				// Try network if don't have it in cache.
-				const response = await fetchAndCache(event, cache, isCacheable);
-				return response;
-			})());
-		} else if (ENSURE_CROSSORIGIN_ISOLATION_HEADERS) {
-			event.respondWith((async () => {
-				let response = await fetch(event.request);
-				response = ensureCrossOriginIsolationHeaders(response);
-				return response;
-			})());
-		}
-	}
-);
-
-self.addEventListener('message', (event) => {
-	// No cross origin
-	if (event.origin !== self.origin) {
+self.addEventListener('fetch', (event) => {
+	const url = new URL(event.request.url);
+	const scope = new URL(self.registration.scope);
+	if (event.request.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) {
 		return;
 	}
-	const id = event.source.id || '';
-	const msg = event.data || '';
-	// Ensure it's one of our clients.
-	self.clients.get(id).then(function (client) {
-		if (!client) {
-			return; // Not a valid client.
+	const name = url.pathname.slice(scope.pathname.length);
+	if (event.request.mode === 'navigate') {
+		if (name === '' || name === PAGE) {
+			event.respondWith(open(event));
 		}
-		if (msg === 'claim') {
-			self.skipWaiting().then(() => self.clients.claim());
-		} else if (msg === 'clear') {
-			caches.delete(CACHE_NAME);
-		} else if (msg === 'update') {
-			self.skipWaiting().then(() => self.clients.claim()).then(() => self.clients.matchAll()).then((all) => all.forEach((c) => c.navigate(c.url)));
-		}
-	});
+	} else if (name.startsWith('index.') && name !== INFO) {
+		event.respondWith(file(event, name));
+	}
 });
 
+self.addEventListener('message', (event) => {
+	if (event.data === 'mirar') {
+		event.waitUntil(check());
+	}
+});
