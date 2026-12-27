@@ -1,5 +1,5 @@
 {
- "version": "0.4.0-516c2910",
+ "version": "0.5.0-116b5d55",
  "files": {
   "index.144x144.png": "41ac83c6886bcc2f03e1c2982408d1433f8e1271ee057cec65ff0150f28656d1",
   "index.180x180.png": "9e1d641f9fc366a1e62439a6affd379b1f3481172840e61f722074068a830ad6",
@@ -7,11 +7,11 @@
   "index.apple-touch-icon.png": "43c3d79d5ec52fb0e61052fb3c20fbbff81c5571ae6a971e83a5c7850c0ff6e9",
   "index.audio.position.worklet.js": "9563a71ccf01e408b2ca37f5a0c9945a49f03c24971c3c7b88bc0c8f047a74a9",
   "index.audio.worklet.js": "5b476a9c9ce642c0ee4256436d1bc31d9c38f868aca0f9a8e2a57c18d2dec2a3",
-  "index.html": "5bc512dc36d7677f02a4b17a22671b8aa5892ed210ceebeab050ac9956ed1666",
+  "index.html": "d7ac3cf9a16be77658a306b9ec09b0eef9ddbbee181b9679e8915bb0cceb7c1b",
   "index.icon.png": "4234301111b2adfd35dbeb4f7827b3f29680381f9f6d80220debe51abbe6e97d",
   "index.js": "c430d0e8fbfdbb756b1809ef7b5bb5a3131325ed100bd23c8ff9f353129bbd16",
   "index.manifest.json": "517a666b17c90f0c1eb45afc91242c0320e23620f2d77076f39abc0a387de25c",
-  "index.pck": "516c2910256dac5be02e2f932a6273fb8c15afe40a2f6ee50444a62b29bb6276",
+  "index.pck": "116b5d5586162500769ef14ea268ceb64e6fb3508c57c8d9b4c5e9fe42d8ac1b",
   "index.png": "7604f8242e7e839387928a37632edc12ce14106b3046656c3d7134f0f6deb8ea",
   "index.wasm": "ff9a6dd128625680e56144c68144397c3ae8118f7b4af23ade85e5adee4446e0"
  }
