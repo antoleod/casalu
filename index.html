@@ -1,6 +1,28 @@
 <!DOCTYPE html>
 <html lang="en">
 	<head>
+<script>
+// La primera vez no hay service worker: la pagina baja el juego y, sin esto, el worker lo bajaria
+// entero otra vez. Aqui se aparta una copia de lo que ya esta bajando; el worker la comprueba con su
+// huella y la usa (service_worker.js). Lo pone tools/publicar.py dentro de index.html.
+(() => {
+	if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller || !self.caches) {
+		return;
+	}
+	const real = self.fetch;
+	self.fetch = async (what, options) => {
+		const response = await real(what, options);
+		try {
+			const name = new URL(what.url || what, location.href).pathname.split('/').pop();
+			if (response.ok && (name === 'index.pck' || name === 'index.wasm')) {
+				const copy = response.clone();
+				caches.open('Casalu-primera').then((c) => c.put(name, copy)).catch(() => {});
+			}
+		} catch (e) { /* sin copia: el worker lo baja el */ }
+		return response;
+	};
+})();
+</script>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
 		<title>Casalu</title>
@@ -112,7 +134,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":82749908,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":85042664,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 

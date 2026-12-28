@@ -8,6 +8,7 @@ const INFO = 'index.version.json';
 const APP = 'Casalu-app-';
 const STATE = 'Casalu-estado';
 const PAGE = 'index.html';
+const FIRST = 'Casalu-primera'; // lo que bajo la pagina la primera vez (primera_carga.js)
 
 const pinned = new Map(); // pagina abierta -> su version
 let checking = null;
@@ -20,6 +21,22 @@ async function current() {
 async function sha(buffer) {
 	const h = await crypto.subtle.digest('SHA-256', buffer);
 	return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Lo que la pagina ya bajo la primera vez, si es de esta version. Espera a que acabe de apartarse. */
+async function fromPage(name, want) {
+	if (name !== 'index.pck' && name !== 'index.wasm') {
+		return null;
+	}
+	for (let i = 0; i < 20 && await caches.has(FIRST); i++) {
+		const hit = await (await caches.open(FIRST)).match(name);
+		if (hit) {
+			const body = await hit.arrayBuffer();
+			return await sha(body) === want ? new Response(body, { headers: { 'Content-Type': hit.headers.get('Content-Type') || '' } }) : null;
+		}
+		await new Promise((done) => setTimeout(done, 500));
+	}
+	return null;
 }
 
 /** Baja lo que falte de la version publicada. Devuelve true si hay una nueva lista. */
@@ -44,6 +61,11 @@ async function update() {
 				continue;
 			}
 		}
+		const mine = await fromPage(name, info.files[name]).catch(() => null);
+		if (mine) {
+			await next.put(name, mine);
+			continue;
+		}
 		const r = await fetch(name, { cache: 'no-cache' });
 		const body = await r.arrayBuffer();
 		if (!r.ok || await sha(body) !== info.files[name]) {
@@ -53,6 +75,7 @@ async function update() {
 	}
 	await next.put(INFO, new Response(JSON.stringify(info)));
 	await (await caches.open(STATE)).put('actual', new Response(info.version));
+	await caches.delete(FIRST);
 	if (old) {
 		for (const c of await self.clients.matchAll({ includeUncontrolled: true })) {
 			c.postMessage({ casalu: 'nueva', version: info.version });
