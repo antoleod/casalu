@@ -3,12 +3,16 @@
 // El juego se abre siempre de la copia guardada (tambien sin internet) y, por detras, se mira si hay
 // otra version. La nueva se baja entera a un sitio aparte y se comprueba archivo a archivo; solo si
 // esta completa pasa a ser la actual. Asi nunca se mezclan dos versiones ni queda una a medias.
-// index.version.json (lo escribe publicar.py): {"version": "0.3.0", "files": {"index.pck": "<sha256>"}}
+// index.version.json (lo escribe publicar.py): {"version": "0.3.0", "files": {"index.pck": "<sha256>"},
+// "parts": {"index.pck": [["<huella>", bytes], ...]}}. Con los trozos, al actualizar solo se baja lo
+// que ha cambiado; lo demas se copia de la version guardada.
 const INFO = 'index.version.json';
 const APP = 'Casalu-app-';
 const STATE = 'Casalu-estado';
 const PAGE = 'index.html';
 const FIRST = 'Casalu-primera'; // lo que bajo la pagina la primera vez (primera_carga.js)
+const FIRST_WAIT = 15 * 60 * 1000;
+const MAX_RANGES = 160;
 
 const pinned = new Map(); // pagina abierta -> su version
 let checking = null;
@@ -23,20 +27,72 @@ async function sha(buffer) {
 	return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Lo que la pagina ya bajo la primera vez, si es de esta version. Espera a que acabe de apartarse. */
+/** Lo que la pagina ya bajo la primera vez, si es de esta version. Si aun lo esta bajando, se deja
+ * para cuando avise: nunca se baja dos veces a la vez. */
 async function fromPage(name, want) {
-	if (name !== 'index.pck' && name !== 'index.wasm') {
+	if (!(name === 'index.pck' || name === 'index.wasm') || !await caches.has(FIRST)) {
 		return null;
 	}
-	for (let i = 0; i < 20 && await caches.has(FIRST); i++) {
-		const hit = await (await caches.open(FIRST)).match(name);
-		if (hit) {
-			const body = await hit.arrayBuffer();
-			return await sha(body) === want ? new Response(body, { headers: { 'Content-Type': hit.headers.get('Content-Type') || '' } }) : null;
+	const first = await caches.open(FIRST);
+	const since = await first.match('bajando');
+	const hit = await first.match(name);
+	if (!hit) {
+		if (since && Date.now() - Number(await since.text()) < FIRST_WAIT) {
+			throw new Error('la pagina aun lo esta bajando');
 		}
-		await new Promise((done) => setTimeout(done, 500));
+		return null;
 	}
-	return null;
+	const body = await hit.arrayBuffer();
+	return await sha(body) === want ? answer(body, hit) : null;
+}
+
+function answer(body, from) {
+	return new Response(body, { headers: { 'Content-Type': from.headers.get('Content-Type') || '' } });
+}
+
+/** `name` hecho con los trozos que ya habia en la version de antes y solo los nuevos de la red.
+ * null = no se puede (o no compensa): se baja entero. */
+async function patched(name, info, known, before) {
+	const parts = info.parts && info.parts[name];
+	const old = known && known.parts && known.parts[name];
+	const base = parts && old ? await before.match(name) : null;
+	if (!base) {
+		return null;
+	}
+	const had = new Map();
+	let at = 0;
+	for (const [id, size] of old) {
+		had.set(id, at);
+		at += size;
+	}
+	const from = new Uint8Array(await base.arrayBuffer());
+	const out = new Uint8Array(parts.reduce((n, p) => n + p[1], 0));
+	const missing = []; // [desde, hasta) de lo que hay que pedir, junto si va seguido
+	at = 0;
+	for (const [id, size] of parts) {
+		if (had.has(id)) {
+			out.set(from.subarray(had.get(id), had.get(id) + size), at);
+		} else if (missing.length && at - missing[missing.length - 1][1] < 65536) {
+			missing[missing.length - 1][1] = at + size;
+		} else {
+			missing.push([at, at + size]);
+		}
+		at += size;
+	}
+	if (missing.length > MAX_RANGES || missing.reduce((n, m) => n + m[1] - m[0], 0) > out.length * 0.7) {
+		return null;
+	}
+	const ask = async () => {
+		for (let m = missing.pop(); m; m = missing.pop()) {
+			const r = await fetch(name, { cache: 'no-store', headers: { Range: `bytes=${m[0]}-${m[1] - 1}` } });
+			if (r.status !== 206) {
+				throw new Error('sin trozos');
+			}
+			out.set(new Uint8Array(await r.arrayBuffer()), m[0]);
+		}
+	};
+	await Promise.all([ask(), ask(), ask(), ask()]);
+	return await sha(out.buffer) === info.files[name] ? answer(out.buffer, base) : null;
 }
 
 /** Baja lo que falte de la version publicada. Devuelve true si hay una nueva lista. */
@@ -48,8 +104,9 @@ async function update() {
 	}
 	const next = await caches.open(APP + info.version);
 	const before = old ? await caches.open(APP + old) : null;
-	const known = before ? await before.match(INFO) : null;
-	const had = known ? (await known.json()).files : {};
+	const saved = before ? await before.match(INFO) : null;
+	const known = saved ? await saved.json() : null;
+	const had = known ? known.files : {};
 	for (const name of Object.keys(info.files)) {
 		if (await next.match(name)) {
 			continue; // de un intento anterior, ya comprobado
@@ -61,7 +118,7 @@ async function update() {
 				continue;
 			}
 		}
-		const mine = await fromPage(name, info.files[name]).catch(() => null);
+		const mine = old ? await patched(name, info, known, before).catch(() => null) : await fromPage(name, info.files[name]);
 		if (mine) {
 			await next.put(name, mine);
 			continue;
@@ -76,10 +133,8 @@ async function update() {
 	await next.put(INFO, new Response(JSON.stringify(info)));
 	await (await caches.open(STATE)).put('actual', new Response(info.version));
 	await caches.delete(FIRST);
-	if (old) {
-		for (const c of await self.clients.matchAll({ includeUncontrolled: true })) {
-			c.postMessage({ casalu: 'nueva', version: info.version });
-		}
+	for (const c of await self.clients.matchAll({ includeUncontrolled: true })) {
+		c.postMessage({ casalu: old ? 'nueva' : 'lista', version: info.version });
 	}
 	return true;
 }

@@ -2,25 +2,101 @@
 <html lang="en">
 	<head>
 <script>
-// La primera vez no hay service worker: la pagina baja el juego y, sin esto, el worker lo bajaria
-// entero otra vez. Aqui se aparta una copia de lo que ya esta bajando; el worker la comprueba con su
-// huella y la usa (service_worker.js). Lo pone tools/publicar.py dentro de index.html.
+// Lo pone tools/publicar.py dentro de index.html. Dos cosas:
+// 1. La primera vez la pagina baja el juego y, sin esto, el service worker lo bajaria entero otra vez.
+//    Aqui se aparta una copia de lo que ya esta bajando; al acabar se le avisa, y el la comprueba con
+//    su huella y la usa (service_worker.js).
+// 2. La pantalla de carga: cuanto falta, y un aviso cuando ya se puede jugar sin internet.
 (() => {
-	if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller || !self.caches) {
-		return;
-	}
-	const real = self.fetch;
-	self.fetch = async (what, options) => {
-		const response = await real(what, options);
-		try {
-			const name = new URL(what.url || what, location.href).pathname.split('/').pop();
-			if (response.ok && (name === 'index.pck' || name === 'index.wasm')) {
-				const copy = response.clone();
-				caches.open('Casalu-primera').then((c) => c.put(name, copy)).catch(() => {});
-			}
-		} catch (e) { /* sin copia: el worker lo baja el */ }
-		return response;
+	const WORDS = {
+		es: ['Descargando Casalu', 'Solo la primera vez', 'Abriendo la puerta…', 'Casalu ya está guardado: se juega también sin internet'],
+		en: ['Downloading Casalu', 'Only the first time', 'Opening the door…', 'Casalu is saved: you can play offline too'],
+		fr: ['Téléchargement de Casalu', 'Seulement la première fois', 'On ouvre la porte…', 'Casalu est enregistré : on joue aussi sans internet'],
+		pt: ['Baixando Casalu', 'Só na primeira vez', 'Abrindo a porta…', 'Casalu já está salvo: dá para jogar sem internet'],
+		de: ['Casalu wird geladen', 'Nur beim ersten Mal', 'Die Tür geht auf…', 'Casalu ist gespeichert: geht auch ohne Internet'],
+		it: ['Scarico Casalu', 'Solo la prima volta', 'Apriamo la porta…', 'Casalu è salvato: si gioca anche senza internet'],
 	};
+	const say = WORDS[(navigator.language || 'en').slice(0, 2)] || WORDS.en;
+	const worker = 'serviceWorker' in navigator && !!self.caches;
+	// Sin una version entera guardada, es la primera vez (o la primera no acabo).
+	const saved = worker
+		? caches.open('Casalu-estado').then((c) => c.match('actual')).then((r) => !!r).catch(() => true)
+		: Promise.resolve(false);
+
+	if (worker) {
+		const real = self.fetch;
+		const first = saved.then(async (yes) => {
+			if (yes) {
+				return null;
+			}
+			const c = await caches.open('Casalu-primera');
+			await c.put('bajando', new Response(String(Date.now())));
+			return c;
+		}).catch(() => null);
+		const waiting = new Set(['index.pck', 'index.wasm']);
+		self.fetch = async (what, options) => {
+			const name = new URL(what.url || what, location.href).pathname.split('/').pop();
+			const box = waiting.has(name) ? await first : null;
+			const response = await real(what, options);
+			if (box && response.ok) {
+				const copy = response.clone();
+				box.put(name, copy).then(async () => {
+					waiting.delete(name);
+					if (waiting.size === 0) {
+						await box.delete('bajando');
+						(await navigator.serviceWorker.ready).active.postMessage('mirar');
+					}
+				}).catch(() => box.delete('bajando')); // sin sitio para la copia: el worker la baja el
+			}
+			return response;
+		};
+		navigator.serviceWorker.addEventListener('message', (e) => {
+			if (e.data && e.data.casalu === 'lista') {
+				toast('✓ ' + say[3]);
+			}
+		});
+	}
+
+	function toast(text) {
+		const d = document.createElement('div');
+		d.textContent = text;
+		d.className = 'casalu-aviso';
+		document.body.appendChild(d);
+		setTimeout(() => d.remove(), 6000);
+	}
+
+	document.addEventListener('DOMContentLoaded', async () => {
+		const style = document.createElement('style');
+		style.textContent = `
+#status-progress{appearance:none;-webkit-appearance:none;bottom:15%;width:min(56%,520px);height:22px;border:4px solid #4a2b1a;border-radius:16px;background:#fff3de;overflow:hidden;box-sizing:border-box}
+#status-progress::-webkit-progress-bar{background:#fff3de}
+#status-progress::-webkit-progress-value{background:#f08a4b;border-radius:0 10px 10px 0;transition:width .3s}
+#status-progress::-moz-progress-bar{background:#f08a4b}
+.casalu-carga{position:absolute;left:0;right:0;bottom:calc(15% - 52px);text-align:center;color:#fff3de;font:700 18px/1.35 Nunito,system-ui,sans-serif}
+.casalu-carga small{display:block;font-weight:500;font-size:14px;opacity:.85}
+.casalu-aviso{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:86vw;padding:10px 20px;border:3px solid #4a2b1a;border-radius:18px;background:#fff3de;color:#4a2b1a;font:700 16px/1.3 Nunito,system-ui,sans-serif;pointer-events:none;z-index:9;animation:casalu-aviso 6s both}
+@keyframes casalu-aviso{0%,100%{opacity:0}8%,90%{opacity:1}}`;
+		document.head.appendChild(style);
+		const bar = document.getElementById('status-progress');
+		if (!bar) {
+			return;
+		}
+		const line = document.createElement('div');
+		line.className = 'casalu-carga';
+		bar.after(line);
+		const home = await saved;
+		const show = () => {
+			const k = bar.max > 0 && bar.hasAttribute('value') ? bar.value / bar.max : 0;
+			if (home || k >= 0.999) {
+				line.textContent = say[2];
+			} else {
+				line.textContent = `${say[0]} · ${Math.floor(k * 100)} %`;
+				line.appendChild(document.createElement('small')).textContent = say[1];
+			}
+		};
+		new MutationObserver(show).observe(bar, { attributes: true });
+		show();
+	});
 })();
 </script>
 		<meta charset="utf-8">
@@ -134,7 +210,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":88798540,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":89295876,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
