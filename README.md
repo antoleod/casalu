@@ -2,7 +2,7 @@
 
 Juego de casas para niños: construye, decora y viste a tus personajes.
 
-**Jugar:** https://antoleod.github.io/casalu/
+**Jugar:** https://oryxen.cloud/casalu/
 
 Este juego no recoge ningún dato. No hay cuentas, anuncios ni seguimiento. Todo lo que construyes se guarda solo en este dispositivo.
 
