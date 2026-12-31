@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 	<head>
 <script>
 // Lo pone tools/publicar.py dentro de index.html. Dos cosas:
@@ -65,13 +65,31 @@
 		setTimeout(() => d.remove(), 6000);
 	}
 
+	const TITLES = {
+		en: 'Casalu, a game of houses, families and trips', fr: 'Casalu, jeu de maisons, de familles et de voyages',
+		pt: 'Casalu, jogo de casas, famílias e viagens', de: 'Casalu, das Spiel mit Häusern, Familien und Reisen',
+		it: 'Casalu, gioco di case, famiglie e viaggi',
+	};
+
 	document.addEventListener('DOMContentLoaded', async () => {
+		// Al arrancar, el juego deja el titulo en «Casalu»: se queda el largo, que es el que sale en los buscadores.
+		const long = document.title;
+		new MutationObserver(() => {
+			if (document.title !== long) {
+				document.title = long;
+			}
+		}).observe(document.querySelector('title'), { childList: true });
+		const title = TITLES[(navigator.language || 'es').slice(0, 2)];
+		if (title) {
+			document.querySelector('.casalu-titulo').textContent = title;
+		}
 		const style = document.createElement('style');
 		style.textContent = `
 #status-progress{appearance:none;-webkit-appearance:none;bottom:15%;width:min(56%,520px);height:22px;border:4px solid #4a2b1a;border-radius:16px;background:#fff3de;overflow:hidden;box-sizing:border-box}
 #status-progress::-webkit-progress-bar{background:#fff3de}
 #status-progress::-webkit-progress-value{background:#f08a4b;border-radius:0 10px 10px 0;transition:width .3s}
 #status-progress::-moz-progress-bar{background:#f08a4b}
+.casalu-titulo{position:absolute;z-index:1;left:0;right:0;top:9%;margin:0;padding:0 16px;text-align:center;color:#fff3de;font:700 clamp(17px,2.6vw,26px)/1.3 Nunito,system-ui,sans-serif}
 .casalu-carga{position:absolute;left:0;right:0;bottom:calc(15% - 52px);text-align:center;color:#fff3de;font:700 18px/1.35 Nunito,system-ui,sans-serif}
 .casalu-carga small{display:block;font-weight:500;font-size:14px;opacity:.85}
 .casalu-aviso{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:86vw;padding:10px 20px;border:3px solid #4a2b1a;border-radius:18px;background:#fff3de;color:#4a2b1a;font:700 16px/1.3 Nunito,system-ui,sans-serif;pointer-events:none;z-index:9;animation:casalu-aviso 6s both}
@@ -101,7 +119,18 @@
 </script>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
-		<title>Casalu</title>
+		<title>Casalu: juego de casas, familias y viajes para niños</title>
+<meta name="description" content="Casalu es un juego gratis para niños: construye tu casa, cuida de tu familia, viste a los personajes y viaja a 21 ciudades. Sin anuncios ni compras.">
+<link rel="canonical" href="https://oryxen.cloud/casalu/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Casalu">
+<meta property="og:title" content="Casalu: juego de casas, familias y viajes para niños">
+<meta property="og:description" content="Construye tu casa, cuida de tu familia y viaja por el mundo. Gratis, sin anuncios ni compras.">
+<meta property="og:url" content="https://oryxen.cloud/casalu/">
+<meta property="og:image" content="https://oryxen.cloud/casalu/casalu.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":["VideoGame","WebApplication"],"name":"Casalu","url":"https://oryxen.cloud/casalu/","image":"https://oryxen.cloud/casalu/casalu.jpg","description":"Juego gratis para niños: construye tu casa, cuida de tu familia, viste a los personajes y viaja a 21 ciudades. Sin anuncios ni compras.","applicationCategory":"GameApplication","operatingSystem":"Android, iOS, Windows, macOS","gamePlatform":["Web","Android"],"genre":["Casa de muñecas","Simulación"],"inLanguage":["es","en","fr","pt","de","it"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"}}</script>
+
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -199,10 +228,11 @@ body {
 		</canvas>
 
 		<noscript>
-			Your browser does not support JavaScript.
+			Casalu es un juego gratis para niños: construye tu casa, cuida de tu familia y viaja a 21 ciudades. <a href="conoce.html">Qué es Casalu</a>
 		</noscript>
 
 		<div id="status">
+<h1 class="casalu-titulo">Casalu, juego de casas, familias y viajes</h1>
 			<img id="status-splash" class="show-image--true fullsize--false use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
